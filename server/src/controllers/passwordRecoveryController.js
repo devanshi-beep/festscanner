@@ -15,7 +15,7 @@ import { emitToEvent } from '../services/socketService.js';
 import { AppError } from '../utils/AppError.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { hashToken } from '../utils/jwt.js';
-import { issueSessionTokens } from './authController.js';
+import { getRefreshCookieClearOptions, issueSessionTokens } from './authController.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWN_MS = 60 * 1000;
@@ -292,7 +292,7 @@ export const completeOtpPasswordReset = asyncHandler(async (req, res) => {
     { $set: { invalidated: true } }
   );
 
-  res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+  res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
   await sendPasswordChangedConfirmationEmail({ to: user.email, name: user.name });
 
   res.json({

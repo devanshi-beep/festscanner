@@ -6,9 +6,23 @@ export function apiUrl(path) {
 
 let accessToken = null;
 let refreshPromise = null;
+let refreshDefinitivelyFailed = false;
+let sessionInvalidatedHandler = null;
 
 export function setAccessToken(token) {
   accessToken = token || null;
+  if (token) {
+    refreshDefinitivelyFailed = false;
+  }
+}
+
+export function markSessionLoggedOut() {
+  accessToken = null;
+  refreshDefinitivelyFailed = true;
+}
+
+export function setSessionInvalidatedHandler(handler) {
+  sessionInvalidatedHandler = typeof handler === 'function' ? handler : null;
 }
 
 export function getAccessToken() {
@@ -25,7 +39,25 @@ export class ApiError extends Error {
   }
 }
 
-async function performRefresh() {
+function shouldAttemptSilentRefresh(path) {
+  const cleanPath = String(path || '');
+  const publicAuthPrefixes = [
+    '/api/auth/login',
+    '/api/auth/refresh',
+    '/api/auth/logout',
+    '/api/auth/register',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/volunteer/request-reset',
+  ];
+  return !publicAuthPrefixes.some((prefix) => cleanPath.startsWith(prefix));
+}
+
+async function performRefresh({ force = false } = {}) {
+  if (refreshDefinitivelyFailed && !force) {
+    return null;
+  }
+
   if (!refreshPromise) {
     refreshPromise = fetch(apiUrl('/api/auth/refresh'), {
       method: 'POST',
@@ -33,16 +65,26 @@ async function performRefresh() {
     })
       .then(async (res) => {
         if (!res.ok) {
-          setAccessToken(null);
+          const hadAccessToken = Boolean(accessToken);
+          accessToken = null;
+          if (res.status === 401 || res.status === 403) {
+            refreshDefinitivelyFailed = true;
+            if (hadAccessToken) {
+              sessionInvalidatedHandler?.();
+            }
+          }
           return null;
         }
         const json = await res.json();
         const token = json?.data?.accessToken || null;
         setAccessToken(token);
+        if (!token) {
+          refreshDefinitivelyFailed = true;
+        }
         return token;
       })
       .catch(() => {
-        setAccessToken(null);
+        // Keep refresh possible once transient network failure clears
         return null;
       })
       .finally(() => {
@@ -61,20 +103,29 @@ export async function apiFetch(path, { method = 'GET', body, headers = {}, retry
     reqHeaders.Authorization = `Bearer ${accessToken}`;
   }
 
-  const res = await fetch(apiUrl(path), {
-    method,
-    headers: reqHeaders,
-    credentials: 'include',
-    body:
-      body === undefined
-        ? undefined
-        : body instanceof FormData
-          ? body
-          : JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(apiUrl(path), {
+      method,
+      headers: reqHeaders,
+      credentials: 'include',
+      body:
+        body === undefined
+          ? undefined
+          : body instanceof FormData
+            ? body
+            : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(
+      'Unable to reach the server. Check your internet connection and try again.',
+      0,
+      'NETWORK_ERROR'
+    );
+  }
 
-  // Attempt silent refresh once on expired access token
-  if (res.status === 401 && retry && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/refresh')) {
+  // Attempt silent refresh once on expired access token for protected routes
+  if (res.status === 401 && retry && shouldAttemptSilentRefresh(path)) {
     const newToken = await performRefresh();
     if (newToken) {
       return apiFetch(path, { method, body, headers, retry: false });

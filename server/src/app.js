@@ -17,10 +17,14 @@ export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
 
+  const allowedOrigins = env.CLIENT_ORIGIN.split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN.split(',').map((o) => o.trim()),
+      origin: allowedOrigins,
       credentials: true,
     })
   );

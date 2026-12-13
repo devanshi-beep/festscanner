@@ -11,7 +11,7 @@ import {
 } from '../components/common/MotionPrimitives';
 import { QRPlaceholder } from '../components/tickets/QRPlaceholder';
 import { useToast } from '../app/ToastContext';
-import { apiFetch, apiUrl, getAccessToken } from '../services/api';
+import { apiFetch, apiUrl, getAccessToken, performRefresh } from '../services/api';
 
 export function DigitalTicketPage() {
   const { showToast } = useToast();
@@ -53,10 +53,19 @@ export function DigitalTicketPage() {
     if (!ticket || downloading) return;
     setDownloading(true);
     try {
-      const res = await fetch(apiUrl(`/api/tickets/${ticket._id}/pdf`), {
+      let res = await fetch(apiUrl(`/api/tickets/${ticket._id}/pdf`), {
         headers: { Authorization: `Bearer ${getAccessToken()}` },
         credentials: 'include',
       });
+      if (res.status === 401) {
+        const refreshed = await performRefresh();
+        if (refreshed) {
+          res = await fetch(apiUrl(`/api/tickets/${ticket._id}/pdf`), {
+            headers: { Authorization: `Bearer ${getAccessToken()}` },
+            credentials: 'include',
+          });
+        }
+      }
       if (!res.ok) throw new Error('Unable to generate PDF ticket');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

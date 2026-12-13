@@ -15,25 +15,33 @@ import { runWithTransaction } from '../utils/transaction.js';
 
 const REFRESH_COOKIE_NAME = 'fest_refresh_token';
 
-function getRefreshCookieOptions() {
-  const isProd = env.NODE_ENV === 'production';
+export function getRefreshCookieClearOptions(req = null) {
+  const forwardedProto = req?.get?.('x-forwarded-proto') || req?.headers?.['x-forwarded-proto'];
+  const isCrossSiteHttps =
+    env.NODE_ENV === 'production' || Boolean(req && (req.secure || forwardedProto === 'https'));
   return {
     httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'none' : 'strict',
+    secure: isCrossSiteHttps,
+    sameSite: isCrossSiteHttps ? 'none' : 'strict',
     path: '/api/auth',
+  };
+}
+
+export function getRefreshCookieOptions(req = null) {
+  return {
+    ...getRefreshCookieClearOptions(req),
     maxAge: 7 * 24 * 60 * 60 * 1000,
   };
 }
 
-export async function issueSessionTokens(user, res, session = null) {
+export async function issueSessionTokens(user, res, session = null, req = null) {
   const accessToken = signAccessToken(user);
   const refreshToken = signRefreshToken(user);
 
   user.refreshTokenHash = hashToken(refreshToken);
   await user.save(session ? { session } : undefined);
 
-  res.cookie(REFRESH_COOKIE_NAME, refreshToken, getRefreshCookieOptions());
+  res.cookie(REFRESH_COOKIE_NAME, refreshToken, getRefreshCookieOptions(req || res?.req));
 
   return {
     accessToken,
@@ -181,22 +189,24 @@ export const refresh = asyncHandler(async (req, res) => {
   try {
     payload = verifyRefreshToken(token);
   } catch {
+    res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
     throw new AppError('Invalid or expired refresh token', 401, 'REFRESH_INVALID');
   }
 
   const user = await User.findById(payload.sub).select('+refreshTokenHash');
   if (!user || !user.isActive || user.accountStatus !== 'active' || !user.refreshTokenHash) {
+    res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
     throw new AppError('Session is no longer valid', 401, 'SESSION_REVOKED');
   }
 
   if (user.refreshTokenHash !== hashToken(token)) {
     user.refreshTokenHash = null;
     await user.save();
-    res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+    res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
     throw new AppError('Refresh token mismatch; session revoked', 401, 'REFRESH_REUSE_DETECTED');
   }
 
-  const session = await issueSessionTokens(user, res);
+  const session = await issueSessionTokens(user, res, null, req);
   res.json({
     success: true,
     data: session,
@@ -214,7 +224,7 @@ export const logout = asyncHandler(async (req, res) => {
     }
   }
 
-  res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+  res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
   res.json({
     success: true,
     message: 'Logged out successfully',
@@ -263,7 +273,7 @@ export const resetPassword = asyncHandler(async (req, res) => {
   user.refreshTokenHash = null;
   await user.save();
 
-  res.clearCookie(REFRESH_COOKIE_NAME, { path: '/api/auth' });
+  res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieClearOptions(req));
   res.json({
     success: true,
     message: 'Password updated successfully. Please sign in with your new password.',
