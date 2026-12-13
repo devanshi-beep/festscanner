@@ -1,5 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, performRefresh, setAccessToken } from '../services/api';
+import {
+  apiFetch,
+  markSessionLoggedOut,
+  performRefresh,
+  setAccessToken,
+  setSessionInvalidatedHandler,
+} from '../services/api';
 
 const SessionContext = createContext(null);
 
@@ -20,6 +26,19 @@ export function SessionProvider({ children }) {
   );
   const [booting, setBooting] = useState(true);
 
+  const clearClientSessionState = useCallback(() => {
+    setUser(null);
+    setOrganizations([]);
+    setAssignments([]);
+    sessionStorage.removeItem('fest_active_event_id');
+    setActiveEventId('');
+  }, []);
+
+  useEffect(() => {
+    setSessionInvalidatedHandler(clearClientSessionState);
+    return () => setSessionInvalidatedHandler(null);
+  }, [clearClientSessionState]);
+
   const loadProfile = useCallback(async () => {
     const data = await apiFetch('/api/auth/me');
     setUser(data.user);
@@ -35,9 +54,13 @@ export function SessionProvider({ children }) {
         const token = await performRefresh();
         if (token && active) {
           await loadProfile();
+        } else if (active) {
+          clearClientSessionState();
         }
       } catch {
-        // Unauthenticated visitor
+        if (active) {
+          clearClientSessionState();
+        }
       } finally {
         if (active) setBooting(false);
       }
@@ -45,7 +68,7 @@ export function SessionProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [loadProfile]);
+  }, [loadProfile, clearClientSessionState]);
 
   const login = async ({ email, password, portalRole }) => {
     const data = await apiFetch('/api/auth/login', {
@@ -79,12 +102,8 @@ export function SessionProvider({ children }) {
     } catch {
       // Clear local state regardless
     }
-    setAccessToken(null);
-    setUser(null);
-    setOrganizations([]);
-    setAssignments([]);
-    sessionStorage.removeItem('fest_active_event_id');
-    setActiveEventId('');
+    markSessionLoggedOut();
+    clearClientSessionState();
   };
 
   const selectActiveEventId = (eventId) => {

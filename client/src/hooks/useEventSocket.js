@@ -23,7 +23,8 @@ export function useSocketEvents(joinTarget, handlers = {}) {
 
     const socketTarget = (import.meta.env.VITE_SOCKET_URL || API_BASE_URL || '/').trim() || '/';
     const socket = io(socketTarget, {
-      auth: { token },
+      auth: (cb) => cb({ token: getAccessToken() }),
+      withCredentials: true,
       transports: ['websocket', 'polling'],
     });
 
