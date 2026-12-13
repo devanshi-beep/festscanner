@@ -1,0 +1,15 @@
+{
+  "name": "fest-checkin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FEST CHECK-IN — Smart College Event Entry Management System",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "start:server": "npm --prefix server run start",
+    "generate:keys": "npm --prefix server run generate:keys",
+    "seed:admin": "npm --prefix server run seed:admin",
+    "test:server": "npm --prefix server test"
+  }
+}
